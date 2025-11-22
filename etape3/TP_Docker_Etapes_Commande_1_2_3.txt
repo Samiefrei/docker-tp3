@@ -1,0 +1,206 @@
+TP DOCKER – COMMANDES 
+Étape 1  Étape 2 Étape 3
+
+============================================================
+ÉTAPE 1  
+NGINX + PHP-FPM (index.php → phpinfo)
+============================================================
+
+1) Création des dossiers
+cd %USERPROFILE%
+mkdir docker-tp3
+cd docker-tp3
+mkdir etape1
+cd etape1
+mkdir app
+mkdir nginx
+
+
+2) Création du fichier index.php
+echo ^<?php phpinfo(); ?^> > app\index.php
+
+3) Création de la configuration NGINX
+notepad nginx\default.conf
+
+Contenu :
+server {
+    listen 80;
+    root /app;
+    index index.php;
+
+    location / {
+        try_files $uri /index.php;
+    }
+
+    location ~ \\.php$ {
+        fastcgi_pass script:9000;
+        fastcgi_index index.php;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME /app$fastcgi_script_name;
+    }
+}
+
+4) Création du réseau Docker
+docker network create tp3
+
+5) Lancement du container PHP-FPM
+docker run -d --name script --network tp3 -v %cd%\\app:/app php:8.2-fpm
+
+6) Lancement du container NGINX
+docker run -d --name http --network tp3 -p 8080:80 ^
+-v %cd%\\app:/app ^
+-v %cd%\\nginx\\default.conf:/etc/nginx/conf.d/default.conf ^
+nginx
+
+Accès :
+http://localhost:8080
+
+============================================================
+ÉTAPE 2  
+NGINX + PHP (mysqli) + MariaDB  
+
+============================================================
+
+1) Création des dossiers
+cd %USERPROFILE%\\docker-tp3
+mkdir etape2
+cd etape2
+mkdir app
+mkdir nginx
+mkdir php
+
+2) Fichiers fournis dans app/
+create.sql  
+test.php  
+index.php (optionnel)
+
+3) Dockerfile PHP avec mysqli
+notepad php\\Dockerfile
+
+Contenu :
+FROM php:8.2-fpm
+RUN docker-php-ext-install mysqli pdo pdo_mysql
+
+4) Construction de l’image PHP personnalisée
+cd php
+docker build -t php-mysqli .
+cd ..
+
+5) Lancement de MariaDB
+docker rm -f data
+docker run -d --name data --network tp3 ^
+-e MYSQL_ROOT_PASSWORD=secret ^
+-e MYSQL_DATABASE=test ^
+-v %cd%\\app\\create.sql:/docker-entrypoint-initdb.d/create.sql ^
+mariadb
+
+6) Lancement de PHP-FPM mysqli
+docker rm -f script
+docker run -d --name script --network tp3 ^
+-e MYSQL_ROOT_PASSWORD=secret ^
+-v %cd%\\app:/app ^
+php-mysqli
+
+7) Configuration NGINX pour test.php
+notepad nginx\\default.conf
+
+Contenu :
+server {
+    listen 80;
+    root /app;
+    index test.php;
+
+    location / {
+        try_files $uri /test.php;
+    }
+
+    location ~ \\.php$ {
+        fastcgi_pass script:9000;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME /app$fastcgi_script_name;
+    }
+}
+
+8) Lancement de NGINX
+docker rm -f http
+docker run -d --name http --network tp3 -p 8080:80 ^
+-v %cd%\\app:/app ^
+-v %cd%\\nginx\\default.conf:/etc/nginx/conf.d/default.conf ^
+nginx
+
+9) Test final
+http://localhost:8080/test.php
+
+============================================================
+ÉTAPE 3
+Conversion de l’Étape 2 en docker-compose
+============================================================
+
+1) Création des dossiers
+cd %USERPROFILE%\docker-tp3
+mkdir etape3
+cd etape3
+mkdir app
+mkdir php
+mkdir nginx
+
+2) Copier les fichiers de l’étape 2
+
+Dans etape3/app :
+test.php
+create.sql
+index.php (optionnel)
+Dans etape3/php :
+Dockerfile
+Dans etape3/nginx :
+default.conf
+
+3) Création du fichier docker-compose.yml
+notepad docker-compose.yml
+
+contenu :
+version: "3.9"
+
+services:
+
+  data:
+    image: mariadb
+    container_name: data
+    environment:
+      MYSQL_ROOT_PASSWORD: secret
+      MYSQL_DATABASE: test
+    volumes:
+      - ./app/create.sql:/docker-entrypoint-initdb.d/create.sql
+    networks:
+      - tp3
+
+  script:
+    build: ./php
+    container_name: script
+    environment:
+      MYSQL_ROOT_PASSWORD: secret
+    volumes:
+      - ./app:/app
+    networks:
+      - tp3
+
+  http:
+    image: nginx
+    container_name: http
+    ports:
+      - "8080:80"
+    volumes:
+      - ./app:/app
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf
+    networks:
+      - tp3
+
+networks:
+  tp3:
+
+4) Lancer docker compose
+docker compose up -d --build
+
+6) Vérifie l'application
+http://localhost:8080/test.php
+
